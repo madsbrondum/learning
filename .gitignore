@@ -1,0 +1,16 @@
+# Data, models, secrets
+data/
+models/
+*.pth
+*.pkl
+.env
+
+# Python / Jupyter
+__pycache__/
+.venv/
+.ipynb_checkpoints/
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
