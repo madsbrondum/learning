@@ -135,5 +135,6 @@ def test_call_tool_truncates_and_reports_errors(monkeypatch):
     monkeypatch.setitem(tools._REGISTRY, "fake", ({}, lambda: df))
     out = json.loads(gb.call_tool("fake", {}, max_rows=3))
     assert out["row_count"] == 10 and len(out["rows"]) == 3 and "truncated" in out
+    assert out["columns"] == ["t", "p"] and out["rows"][0] == ["2026-01-01T00:00Z", 0]
     assert out["summary"]["p"]["max"] == 9
     assert "error" in json.loads(gb.call_tool("nope"))

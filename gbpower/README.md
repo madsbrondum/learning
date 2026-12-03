@@ -31,18 +31,38 @@ gb.vwap(gb.market_index_prices("2026-11-01", "2026-12-01"))          # daily VWA
 gb.ancillary_auction_results("2026-12-02", "2026-12-02", products=["DCH", "DCL"])
 ```
 
-## Agent use
+## The agent
 
-`gb.TOOLS` holds tool definitions in Anthropic Messages API format, and
-`gb.call_tool(name, args)` runs one and returns JSON: rows capped at 500, summary
-stats, and an `error` field instead of an exception, so the model can retry.
+`gbpower.agent` is a Claude agent (Opus 5.5, adaptive thinking) that answers market
+questions by calling the fetchers above, running independent fetches in parallel.
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY
+gbpower-agent "How did imbalance prices compare with day-ahead on 1 December, and why?"
+gbpower-agent    # interactive chat; follow-up questions keep the context
+```
 
 ```python
-resp = client.messages.create(model=..., tools=gb.TOOLS, messages=...)
-for block in resp.content:
-    if block.type == "tool_use":
-        result = gb.call_tool(block.name, block.input)
+from gbpower.agent import GBPowerAgent
+
+agent = GBPowerAgent(effort="high")      # low | medium | high | xhigh | max
+print(agent.ask("What did Dynamic Containment high clear at yesterday, by EFA block?"))
+print(agent.ask("And how does that compare with last week?"))
 ```
+
+How it's built:
+- A plain Messages API tool loop, in `agent.py`, that you host.
+- The system prompt stays fixed (the time goes in each question), so prompt caching
+  covers the tools and the conversation.
+- Server-side refusal fallback is on (`fallbacks="default"`).
+- Tool errors go back to the model as `is_error` results so it can retry.
+- An API error rolls the turn back, so a chat survives it.
+- Tool results are compact JSON (column names once, rows as arrays, constant columns
+  pulled out, mean/min/max of numeric columns, 300-row cap), about 9k tokens for a week
+  of half-hourly imbalance prices.
+
+To use the tools in your own loop: `gb.TOOLS` holds the definitions and
+`gb.call_tool(name, args)` returns the JSON result.
 
 ## Conventions and caveats
 

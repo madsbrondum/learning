@@ -14,7 +14,7 @@ import pandas as pd
 
 from . import elexon, neso, nordpool
 
-MAX_ROWS = 500  # rows returned to the model; the rest is summarised
+MAX_ROWS = 300  # rows returned to the model; the rest is summarised
 
 _DATE = {"type": "string", "description": "ISO date, YYYY-MM-DD"}
 _TS = {
@@ -172,16 +172,27 @@ def fetch(name: str, args: dict[str, Any] | None = None) -> pd.DataFrame:
 
 
 def to_payload(df: pd.DataFrame, max_rows: int = MAX_ROWS) -> dict:
-    """JSON-safe dict: the rows (capped) plus summary stats for numeric columns."""
-    out: dict[str, Any] = {"row_count": len(df), "columns": list(map(str, df.columns))}
+    """Compact JSON-safe dict for a model: column names once, rows as arrays, floats
+    rounded, constant columns moved to ``constant``, plus mean/min/max per numeric column.
+    """
+    out: dict[str, Any] = {"row_count": len(df)}
     if df.empty:
-        out["rows"] = []
+        out["columns"], out["rows"] = list(map(str, df.columns)), []
         return out
+    df = df.reset_index(drop=True)
+    for c in df.select_dtypes("datetimetz").columns:
+        df[c] = df[c].dt.strftime("%Y-%m-%dT%H:%MZ")
     num = df.select_dtypes("number")
-    if not num.empty:
-        out["summary"] = json.loads(num.describe().loc[["mean", "min", "max"]].to_json())
-    shown = df.head(max_rows)
-    out["rows"] = json.loads(shown.to_json(orient="records", date_format="iso"))
+    if not num.empty and len(df) > 1:
+        out["summary"] = json.loads(num.describe().loc[["mean", "min", "max"]].round(3).to_json())
+    if len(df) > 1:
+        const = [c for c in df.columns if df[c].nunique(dropna=False) == 1]
+        if const:
+            out["constant"] = json.loads(df.loc[0, const].to_json())
+            df = df.drop(columns=const)
+    shown = df.head(max_rows).round(3)
+    split = json.loads(shown.to_json(orient="split", index=False, date_format="iso"))
+    out["columns"], out["rows"] = split["columns"], split["data"]
     if len(df) > max_rows:
         out["truncated"] = f"showing first {max_rows} of {len(df)} rows; narrow the query for more"
     return out

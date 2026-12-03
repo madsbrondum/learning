@@ -3,7 +3,7 @@ name = "gbpower"
 version = "0.1.0"
 description = "Fetchers for GB power market prices (day-ahead, imbalance, MID/VWAP, BM, ancillary, capacity) for use by an agent."
 requires-python = ">=3.10"
-dependencies = ["requests>=2.31", "pandas>=2.0"]
+dependencies = ["requests>=2.31", "pandas>=2.0", "anthropic>=2.16"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
@@ -18,3 +18,6 @@ where = ["src"]
 [tool.pytest.ini_options]
 markers = ["live: hits the real public APIs (run with -m live)"]
 addopts = "-m 'not live'"
+
+[project.scripts]
+gbpower-agent = "gbpower.agent:main"
