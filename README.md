@@ -6,6 +6,7 @@ Playground for courses and experiments. History here is loose on purpose: commit
 fastai/    fast.ai course experiments and homework (the book itself lives in the fastbook fork)
 solveit/   solve-it dialogs and exercises
 scratch/   throwaway tests
+gbpower/   GB power market price fetchers (agent tools)
 ```
 
 Once per clone, strip notebook outputs on commit:
