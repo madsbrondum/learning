@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
@@ -38,9 +38,10 @@ class Asset:
 @dataclass
 class Options:
     price_ref: str = "mid"  # mid | system
-    imbalance_method: str = "util"  # util | balance | none
+    imbalance_method: str = "auto"  # auto | metered | util | balance | none
     rte: float = 0.85
     util: dict = field(default_factory=lambda: dict(DEFAULT_UTIL))
+    imbalance_used: str = ""  # set by estimate(): what `auto` resolved to
 
 
 @dataclass
@@ -92,20 +93,24 @@ def _daily(series_by_key: dict[str, pd.Series]) -> pd.DataFrame:
         v = v.copy()
         v.index = [str(i)[:10] for i in v.index]
         parts[k] = v
-    df = pd.DataFrame(parts).sort_index().fillna(0.0)
+    df = pd.DataFrame(parts).sort_index()
+    # a blank metered imbalance means "no metered data yet", which is not the same as zero
+    fill = [c for c in df.columns if c != "imbalance_metered"]
+    df[fill] = df[fill].fillna(0.0)
     df.index.name = "date"
     return df
 
 
 def estimate(asset: Asset, window: Window, client: Client, opts: Options | None = None) -> Result:
-    opts = opts or Options()
+    opts = replace(opts) if opts else Options()
     notes: list[str] = []
     streams: list[Stream] = []
     daily: dict[str, pd.Series] = {}
     first_log = len(client.log)
 
     # --- identity check ---------------------------------------------------------------
-    ngc = elexon.ngc_name(client, asset.bmu)
+    info = elexon.bmu_info(client, asset.bmu)
+    ngc, bmu_type = info if info else (None, None)
     if ngc is None:
         notes.append(f"WARNING: BMU `{asset.bmu}` is not in the Elexon reference list.")
     elif ngc != asset.auction_unit:
@@ -114,7 +119,7 @@ def estimate(asset: Asset, window: Window, client: Client, opts: Options | None 
             f"given is `{asset.auction_unit}`. The Elexon and NESO figures may be for different units."
         )
     else:
-        notes.append(f"Elexon reference list confirms `{asset.bmu}` = NGC name `{asset.auction_unit}`.")
+        notes.append(f"Elexon reference list confirms `{asset.bmu}` = NGC name `{asset.auction_unit}` (BMU type {bmu_type}).")
 
     # --- 1. response and reserve (NESO, exact) -------------------------------------------
     rows = calc.auction_revenue(neso.unit_results(client, asset.auction_unit, window))
@@ -171,6 +176,7 @@ def estimate(asset: Asset, window: Window, client: Client, opts: Options | None 
     acc = elexon.acceptances(client, asset.bmu, window)
     n_acc = int(acc["acceptanceNumber"].nunique()) if len(acc) else 0
     bm_gbp, bm_note = 0.0, "0 acceptances"
+    bm_vol = pd.DataFrame(columns=keys + ["bm_mwh"])
     if n_acc:
         dates = sorted({pd.Timestamp(d).date() for d in acc["settlementDate"]})
         cf = elexon.bm_cashflows(client, asset.bmu, dates)
@@ -181,6 +187,7 @@ def estimate(asset: Asset, window: Window, client: Client, opts: Options | None 
             f"bids {bid['volume'].sum():.1f} MWh / GBP {bid['cashflow'].sum():,.0f}"
         )
         daily["bm"] = cf.groupby("settlementDate")["cashflow"].sum()
+        bm_vol = cf.groupby(keys, as_index=False)["volume"].sum().rename(columns={"volume": "bm_mwh"})
         if cf.empty:
             notes.append("Acceptances exist but Elexon has not published indicative cashflows for them yet.")
     streams.append(Stream("bm", "Balancing Mechanism", "observed", bm_gbp, elx_days, window.start, elx_end, note=bm_note))
@@ -214,8 +221,51 @@ def estimate(asset: Asset, window: Window, client: Client, opts: Options | None 
             f"(a ratio far from the round-trip efficiency means energy moved outside the PN)."
         )
 
-    # --- 4. imbalance / response energy (modelled) -----------------------------------------
-    if opts.imbalance_method == "util":
+    # --- 4. imbalance / response energy ----------------------------------------------------
+    # Secondary (type V) BM Units get no ABSVD adjustment for response energy, so it is
+    # settled as imbalance. For primary BM Units ABSVD removes it from imbalance.
+    method = opts.imbalance_method
+    metered = pd.DataFrame()
+    if method in ("auto", "metered"):
+        metered = elexon.metered_volumes(client, asset.bmu, window)
+    if method == "auto":
+        if bmu_type != "V":
+            method = "none"
+            notes.append(
+                f"Imbalance not estimated: `{asset.bmu}` is BMU type {bmu_type}, not a secondary (V) unit, so ABSVD takes "
+                f"response energy out of its imbalance. Force a method with `--imbalance-method` if you disagree."
+            )
+        elif metered.empty:
+            method = "util"
+            notes.append("No metered volumes (B1610) published for this window yet; response energy modelled with `util`.")
+        else:
+            method = "metered"
+    opts.imbalance_used = method
+
+    if method == "metered":
+        m = metered.merge(sysp[keys + ["start", "price"]], on=keys, how="inner")
+        m = m.merge(pn[keys + ["net_mwh"]], on=keys, how="left").merge(bm_vol, on=keys, how="left").fillna({"net_mwh": 0.0, "bm_mwh": 0.0})
+        m["bm_mwh"] = m["bm_mwh"].astype(float)
+        m["imb_mwh"] = m["metered_mwh"] - m["net_mwh"] - m["bm_mwh"]
+        m["value"] = m["imb_mwh"] * m["price"]
+        n_days = m["settlementDate"].nunique()
+        runs = ", ".join(f"{k} {v}" for k, v in m["run"].value_counts().items())
+        streams.append(
+            Stream("imbalance", "Imbalance (metered - PN - BM)", "observed", float(m["value"].sum()), len(m) / 48.0,
+                   m["start"].min().to_pydatetime() if len(m) else None,
+                   (m["start"].max() + pd.Timedelta(minutes=30)).to_pydatetime() if len(m) else None,
+                   note=f"{n_days} settlement days with metered data (runs: {runs}); metered export {m['metered_mwh'].clip(lower=0).sum():,.0f} MWh, "
+                        f"import {abs(m['metered_mwh'].clip(upper=0).sum()):,.0f} MWh; net imbalance {m['imb_mwh'].sum():+,.0f} MWh")
+        )
+        daily["imbalance_metered"] = m.groupby("settlementDate")["value"].sum()
+        if bmu_type != "V":
+            notes.append("Metered imbalance on a primary BM Unit still contains response energy that ABSVD would remove; it overstates imbalance.")
+        if len(m) / 48.0 < elx_days - 0.5:
+            notes.append(
+                f"Metered volumes cover {len(m) / 48.0:.1f} of the {elx_days:.1f} days that prices cover; Elexon publishes them about "
+                f"a week after delivery. The imbalance line is annualised on its own days."
+            )
+    elif method == "util":
         contracted = calc.contracted_mw_by_half_hour(response)
         energy = calc.response_energy_from_utilisation(contracted, opts.util)
         price = sysp_ext.set_index("start")["price"]
@@ -233,7 +283,7 @@ def estimate(asset: Asset, window: Window, client: Client, opts: Options | None 
         if len(val):
             d = calc.efa_date(val.index.to_series())
             daily["imbalance_modelled"] = val.groupby(d).sum()
-    elif opts.imbalance_method == "balance":
+    elif method == "balance":
         scen = {}
         for rte in (opts.rte, opts.rte - RTE_SPREAD, min(opts.rte + RTE_SPREAD, 1.0)):
             for soc0 in (0.5, 0.0, 1.0):
@@ -247,8 +297,8 @@ def estimate(asset: Asset, window: Window, client: Client, opts: Options | None 
                    note=f"energy balance, RTE {opts.rte:g} +/- {RTE_SPREAD:g}, start SoC 0-100%; net {e.sum():+,.1f} MWh outside PN")
         )
         daily["imbalance_modelled"] = pd.Series(e.values * pn["system_price"].values).groupby(pn["settlementDate"].values).sum()
-    elif opts.imbalance_method != "none":
-        raise ValueError(f"unknown imbalance method {opts.imbalance_method!r}")
+    elif method != "none":
+        raise ValueError(f"unknown imbalance method {method!r}")
 
     # --- capacity market (input) ---------------------------------------------------------
     if asset.cm_gbp_per_mw_year:

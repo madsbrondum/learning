@@ -23,7 +23,7 @@ It prints the table and writes `out/<bmu>_<month>/report.md` and `daily.csv`. Se
 | `--month YYYY-MM` | Month to estimate. |
 | `--until YYYY-MM-DD` | Last day to include. Use it to reproduce an earlier part-month run. |
 | `--price-ref mid\|system` | Wholesale reference price. Default `mid`. |
-| `--imbalance-method util\|balance\|none` | How response energy is modelled. Default `util`. |
+| `--imbalance-method auto\|metered\|util\|balance\|none` | Imbalance / response energy. Default `auto`: `metered` for secondary (V__) units, `util` if no metered data yet, nothing for primary units. |
 | `--util-dcl` ... `--util-drh` | Utilisation per product for `util`. |
 | `--rte` | Round-trip efficiency for `balance`. Default 0.85. |
 | `--cm-gbp-per-mw-year` | Capacity Market income. Input only, reported on its own line. |
@@ -49,6 +49,7 @@ pytest
 | BM accepted volumes (BOAV) | `/balancing/settlement/acceptance/volumes/all/{bid\|offer}/{date}?bmUnit=` |
 | Market index price (MID) | `/balancing/pricing/market-index?from=&to=` |
 | System price | `/balancing/settlement/system-prices/{date}` |
+| Metered volume (B1610) | `/datasets/B1610/stream?settlementDateFrom=&settlementDateTo=&bmUnit=` |
 | BMU reference | `/reference/bmunits/all` |
 
 **NESO data portal**, `https://api.neso.energy/api/3/action/datastore_search_sql`, dataset
@@ -74,11 +75,18 @@ pytest
   (`PQR`, `NQR`) and Slow Reserve (`PSR`, `NSR`), all in 30-minute rows with
   `clearingPrice` in GBP/MW/h. They are reported per service.
 
+- Elexon publishes settlement metered volumes (B1610) per BMU, including secondary
+  (V__) units, about a week after delivery. That makes imbalance computable from data.
+- Modo's methodology (https://modoenergy.com/methodology/gb, dated 15 December 2026) was
+  read. Every report carries a "Differences from Modo's leaderboard" section. The main
+  ones: Modo prices PN volume at licensed day-ahead and EPEX intraday prices where this
+  tool uses Elexon MID or the system price, and Modo derives Capacity Market income
+  where this tool takes an input.
+
 ### Not checked
 
-- Modo's methodology page could not be reached from the build environment. The report's
-  "Differences from Modo" section says so and is from general knowledge.
-- How ABSVD treats response energy for a given unit (see assumption 6).
+- The 3-hour block on the March clock-change day (only the 5-hour October one was seen).
+- BM cashflows against a settled statement. EBOCF is indicative.
 
 ## Method and assumptions
 
@@ -94,7 +102,14 @@ pytest
    The PN is a plan, not a meter reading, and actual trade prices are unknown. `mid` is a
    short-term intraday index, not the day-ahead auction. Where a period has no MID price
    the system price is used and the count is reported.
-5. **Response energy** (modelled, own line, low/central/high):
+5. **Imbalance** (data, method `metered`): `(metered - PN - BM accepted volume) x system
+   price` per settlement period, with metered volume from Elexon B1610. This is Modo's
+   formula for secondary (Virtual Lead Party) BM Units, whose response energy is not
+   removed by ABSVD and so settles as imbalance. Only days with metered data count, so in
+   a recent month this line covers fewer days than the others. For primary BM Units ABSVD
+   removes response energy and the ABSVD volume is not published per unit, so `auto`
+   reports no imbalance for them.
+6. **Response energy** (modelled, low/central/high), for when metered data is missing:
    - `util`: each half hour, low services (DCL, DML, DRL) export and high services
      (DCH, DMH, DRH) import `contracted MW x utilisation x 0.5 h`, valued at the system
      price. Defaults: DC 0.003, DM 0.01, DR 0.10, rough figures from the service delivery
@@ -103,10 +118,7 @@ pytest
      whatever would push it outside 0..MWh is taken as energy exchanged outside the PN,
      valued at the system price in that period. Range from RTE +/- 0.05 and start SoC
      0-100%. Good for the amount of energy, poor for its timing.
-   - `none`: leave it out.
-6. Whether response energy is actually cash-settled at the system price depends on ABSVD
-   and the unit's energy account. Not verified. Two totals are printed, with and without
-   the modelled line; read them separately.
+   Modelled lines are marked `MODELLED` and kept out of "Total from data".
 7. **Capacity Market**: input only.
 8. **Normalising**: GBP/MW divides by `--mw`. Annualised = GBP/MW x 365 / days covered,
    per stream. In a part month the streams cover different days (auction results run a
@@ -118,7 +130,7 @@ pytest
 
 A PN-led asset that sells response will usually show a negative wholesale line: its PN
 buys the energy that the response service then exports. For that kind of asset the
-"total from data" understates revenue and the modelled line matters.
+wholesale line must be read together with the imbalance line.
 
 ## Cache
 

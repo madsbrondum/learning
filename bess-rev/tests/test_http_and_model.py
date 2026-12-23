@@ -75,8 +75,9 @@ def _route(url):
     u = urlparse(url)
     q = {k: v[0] for k, v in parse_qs(u.query).items()}
     if u.path.endswith("/reference/bmunits/all"):
-        return [{"elexonBmUnit": "V__TEST001", "nationalGridBmUnit": "AG-TEST1", "leadPartyName": "Test Co",
-                 "bmUnitName": "V__TEST001", "bmUnitType": "V", "fuelType": None, "gspGroupName": "Southern"}]
+        return [{"elexonBmUnit": u_, "nationalGridBmUnit": "AG-TEST1", "leadPartyName": "Test Co", "bmUnitName": u_,
+                 "bmUnitType": t_, "fuelType": None, "gspGroupName": "Southern"}
+                for u_, t_ in (("V__TEST001", "V"), ("V__METER01", "V"), ("T_PRIM-1", "T"))]
     if u.path.endswith("/datastore_search_sql"):
         if "MAX(" in q["sql"]:
             return {"success": True, "result": {"records": [{"serviceType": "Response", "m": "2026-12-02T23:00:00"}]}}
@@ -101,6 +102,11 @@ def _route(url):
             {"settlementDate": "2026-12-01", "settlementPeriod": 1, "timeFrom": "2026-12-01T00:00:00Z", "timeTo": "2026-12-01T00:30:00Z",
              "levelFrom": -10, "levelTo": -10},
         ]}
+    if u.path.endswith("/datasets/B1610/stream"):
+        if q["bmUnit"] != "V__METER01":
+            return []
+        return [{"settlementDate": "2026-12-01", "settlementPeriod": p, "settlementRunType": "II", "publishTime": "2026-12-08T12:00:00Z",
+                 "quantity": q_} for p, q_ in ((1, -5.0), (2, 12.0), (3, 1.0))]
     if u.path.endswith("/balancing/acceptances"):
         return {"data": []}
     if u.path.endswith("/market-index"):
@@ -146,7 +152,7 @@ def test_estimate_end_to_end(client, tmp_path):
 
     assert any("confirms" in n for n in res.notes)
     md = report.markdown_report(res)
-    assert "window is incomplete" in md and "MODELLED" in md and "Assumptions" in md
+    assert "Coverage is incomplete" in md and "MODELLED" in md and "Assumptions" in md
     d = report.write_outputs(res, tmp_path / "out")
     assert (d / "daily.csv").read_text().startswith("date,")
 
@@ -157,6 +163,24 @@ def test_system_price_reference_and_unit_mismatch_warning(client):
     assert _stream(res, "wholesale").gbp == pytest.approx((10 - 5) * 100)
     assert not [s for s in res.streams if s.kind == "modelled"]
     assert any(n.startswith("WARNING") for n in res.notes)
+
+
+def test_metered_imbalance_for_secondary_unit(client):
+    res = model.estimate(model.Asset("V__METER01", "AG-TEST1", mw=10, mwh=20), month_window("2026-12"), client)
+    im = _stream(res, "imbalance")
+    # metered -5, 12, 1 against PN -5, 10, 0 -> imbalance 0, +2, +1 MWh at system price 100
+    assert im.kind == "observed" and im.gbp == pytest.approx(300.0)
+    assert im.days == pytest.approx(3 / 48)
+    assert res.options.imbalance_used == "metered"
+    assert "metered" in report.markdown_report(res)
+
+
+def test_auto_skips_imbalance_for_primary_unit_and_models_without_metering(client):
+    res = model.estimate(model.Asset("T_PRIM-1", "AG-TEST1", mw=10, mwh=20), month_window("2026-12"), client)
+    assert not [s for s in res.streams if s.key == "imbalance"]
+    assert any("ABSVD" in n for n in res.notes)
+    res = model.estimate(model.Asset("V__TEST001", "AG-TEST1", mw=10, mwh=20), month_window("2026-12"), client)
+    assert _stream(res, "imbalance").kind == "modelled" and res.options.imbalance_used == "util"
 
 
 def test_requests_stay_within_seven_days(client):

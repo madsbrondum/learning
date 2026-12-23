@@ -6,6 +6,8 @@ Checked against the live API and its OpenAPI spec on 2026-12-23:
   * from/to are inclusive and return anything overlapping, so chunk edges repeat rows;
     callers de-duplicate and clip.
   * /balancing/settlement/... endpoints take one settlement date per call.
+  * /datasets/B1610/stream takes a settlement date range and a bmUnit and returns a bare
+    list. It has data for secondary (V__) BM Units too.
 """
 
 from __future__ import annotations
@@ -163,8 +165,32 @@ def find_bmus(client: Client, text: str) -> pd.DataFrame:
     return ref.loc[mask, cols].reset_index(drop=True)
 
 
-def ngc_name(client: Client, bmu: str) -> str | None:
-    """NGC (National Grid) name for an Elexon BMU id, or None if the id is unknown."""
+def bmu_info(client: Client, bmu: str) -> tuple[str, str] | None:
+    """(NGC name, BMU type) for an Elexon BMU id, or None if the id is unknown.
+
+    Type "V" is a secondary (Virtual Lead Party) BM Unit.
+    """
     ref = bmu_reference(client)
-    hit = ref.loc[ref["elexonBmUnit"] == bmu, "nationalGridBmUnit"]
-    return None if hit.empty else hit.iloc[0]
+    hit = ref.loc[ref["elexonBmUnit"] == bmu]
+    return None if hit.empty else (hit["nationalGridBmUnit"].iloc[0], hit["bmUnitType"].iloc[0])
+
+
+def metered_volumes(client: Client, bmu: str, window: Window) -> pd.DataFrame:
+    """Settlement metered volume (B1610) per settlement period, MWh, export positive.
+
+    Published about a week after delivery and revised by later settlement runs, so recent
+    days are missing. Columns: settlementDate, settlementPeriod, metered_mwh, run.
+    """
+    first, last = window.settlement_dates[0], window.settlement_dates[-1]
+    rows = client.get_json(
+        f"{BASE}/datasets/B1610/stream",
+        {"settlementDateFrom": first.isoformat(), "settlementDateTo": last.isoformat(), "bmUnit": bmu},
+        incomplete_until=window.end + pd.Timedelta(days=35),
+    )
+    cols = ["settlementDate", "settlementPeriod", "metered_mwh", "run"]
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return pd.DataFrame(columns=cols)
+    df = df.sort_values("publishTime").drop_duplicates(subset=["settlementDate", "settlementPeriod"], keep="last")
+    df = df.rename(columns={"quantity": "metered_mwh", "settlementRunType": "run"})
+    return df[cols].sort_values(["settlementDate", "settlementPeriod"], ignore_index=True)

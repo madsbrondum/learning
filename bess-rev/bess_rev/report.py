@@ -61,7 +61,15 @@ def _assumptions(res: Result) -> list[str]:
         + ("(Elexon Market Index Data, volume-weighted across providers; a short-term intraday index, not the day-ahead auction)."
            if o.price_ref == "mid" else "(Elexon system/imbalance price)."),
     ]
-    if o.imbalance_method == "util":
+    used = o.imbalance_used or o.imbalance_method
+    if used == "metered":
+        out.append(
+            "Imbalance (data, method `metered`): (metered volume - PN volume - BM accepted volume) x system price per "
+            "settlement period, with metered volume from Elexon B1610 (latest settlement run). This is Modo's formula for "
+            "Virtual Lead Party (secondary) BM Units, where response energy is not removed by ABSVD and so is settled as "
+            "imbalance. Only days with published metered data are counted."
+        )
+    elif used == "util":
         util = ", ".join(f"{k} {v:g}" for k, v in o.util.items())
         dflt = "defaults" if o.util == DEFAULT_UTIL else "user-set"
         out.append(
@@ -70,7 +78,7 @@ def _assumptions(res: Result) -> list[str]:
             f"Range = {UTIL_LOW:g}x to {UTIL_HIGH:g}x the central utilisation. Utilisation is flat in time, so the link "
             f"between frequency and system price is ignored."
         )
-    elif o.imbalance_method == "balance":
+    elif used == "balance":
         out.append(
             f"Response energy (MODELLED, method `balance`): state of charge is walked through the PN with round-trip "
             f"efficiency {o.rte:g}; whatever would push it outside 0-{a.mwh:g} MWh is taken as energy exchanged outside "
@@ -78,11 +86,11 @@ def _assumptions(res: Result) -> list[str]:
             f"Timing of that energy is a guess."
         )
     else:
-        out.append("Response energy / imbalance: not modelled (`--imbalance-method none`).")
-    if o.imbalance_method != "none":
+        out.append("Imbalance / response energy: not estimated.")
+    if used in ("util", "balance"):
         out.append(
-            "Whether response energy is cash-settled at the system price depends on how ABSVD is applied to the unit's "
-            "energy account; this was not verified. Treat the modelled line as indicative and read the two totals separately."
+            "The modelled line only applies where response energy is settled as imbalance: secondary (V__) BM Units and "
+            "non-BM units. For primary BM Units ABSVD removes it. Read the two totals separately."
         )
     out.append(
         "Capacity Market: " + (f"user input of GBP {a.cm_gbp_per_mw_year:,.0f}/MW/year, reported separately."
@@ -93,17 +101,32 @@ def _assumptions(res: Result) -> list[str]:
 
 
 MODO_NOTE = """\
-Modo's methodology page (https://modoenergy.com/methodology/gb) could not be read from the
-environment this tool was built in, so the points below are **unverified** and from general
-knowledge of the GB leaderboard:
+Read from https://modoenergy.com/methodology/gb (page dated 15 December 2026) on 2026-12-23.
 
-- Modo is understood to estimate wholesale revenue from scheduled volumes against day-ahead and
-  intraday prices (EPEX/N2EX). This tool uses Elexon Market Index Data or the system price
-  instead, because those are the half-hourly prices available without a licence.
-- Modo is understood to include imbalance in its stack. Here response energy is a separate,
-  explicitly modelled line with a range.
-- Modo uses its own asset database for MW and duration; here both are user inputs.
-- Capacity Market is a user input here, not derived from the CM register.
+- **Response and reserve**: same as Modo. Accepted MW x clearing price from NESO auction results,
+  no performance penalties. Reserve utilisation sits in the BM line in both.
+- **Wholesale**: Modo also treats the whole PN as contracted volume, but prices hourly-shaped PN
+  at the average of the N2EX and EPEX day-ahead hourly auctions and half-hourly-shaped PN at the
+  EPEX continuous RPD HH index. Those prices are licensed. This tool prices all PN volume at one
+  series: Elexon Market Index Data (`mid`, built from short-term exchange trades, so closest to
+  the intraday index) or the system price. Expect the wholesale line to differ most on days when
+  day-ahead and intraday prices diverge.
+- **Balancing Mechanism**: Modo computes cashflows from bid-offer acceptances under BSC Section T
+  using Elexon's revised ISPSTACK publication. This tool sums Elexon's indicative period cashflows
+  (EBOCF). Same quantity, possibly a different revision.
+- **Imbalance**: Modo uses (metered - PN - ABSVD) x system price, and for Virtual Lead Party
+  (secondary) BM Units (metered - PN - BM volume) x system price, because response volumes are
+  not removed for those. The `metered` method here is that second formula. For primary BM Units
+  this tool does not estimate imbalance, because the ABSVD volume is not published per unit.
+  For units without metered data Modo models response energy from 1 Hz frequency data with 85%
+  import and 99% export efficiency; the `util` method here is a much cruder stand-in.
+- **Capacity Market**: Modo derives it from the CM register with monthly weighting factors and
+  CPI indexation. Here it is a flat user input.
+- **Asset size**: Modo maintains MW and MWh per asset and drops an asset from the index on days
+  when metered data contradicts them. Here both are inputs and nothing is excluded.
+- **Excluded by both**: tolls and floors, TNUoS/DUoS, local flexibility, bilateral contracts.
+- **Timing**: Modo's values stay open to revision as settlement runs arrive. This tool uses
+  whatever is published when it runs; rerun later for firmer numbers.
 """
 
 
@@ -133,7 +156,7 @@ def markdown_report(res: Result) -> str:
         ]
     if not full:
         parts += [
-            "**The window is incomplete.** Each stream is annualised on the days it actually covers (table below), "
+            "**Coverage is incomplete.** Each stream is annualised on the days it actually covers (table below), "
             "not on the full month. Nothing is extrapolated beyond that scaling.",
             "",
         ]
@@ -148,7 +171,7 @@ def markdown_report(res: Result) -> str:
         MODO_NOTE,
         "## Data",
         "",
-        "- Elexon Insights API, https://data.elexon.co.uk/bmrs/api/v1 (PN, BOALF, EBOCF, BOAV, MID, system prices)",
+        "- Elexon Insights API, https://data.elexon.co.uk/bmrs/api/v1 (PN, BOALF, EBOCF, BOAV, MID, system prices, B1610)",
         "- NESO data portal, dataset `eac-auction-results`, resource `a63ab354-7e68-44c2-ad96-c6f920c30e85`",
         f"- {len(res.requests)} requests, {cached} served from the local cache"
         + (f"; data fetched between {times[0][:16]} and {times[-1][:16]} UTC" if times else ""),
@@ -175,5 +198,5 @@ def leaderboard(results: list[Result]) -> str:
                 grp("wholesale"), grp("imbalance"), grp("capacity_market"), r.total(("observed", "modelled", "input"))[1]]
     rows = sorted((row(r) for r in results), key=lambda x: -x[-1])
     out = [[str(i)] + r[:3] + [_money(v) for v in r[3:]] for i, r in enumerate(rows, 1)]
-    return _md(["#", "Asset", "MW", "Dur", "Response", "Reserve", "BM", "Wholesale", "Resp. energy (model)", "CM (input)", "Total GBP/MW/yr"],
+    return _md(["#", "Asset", "MW", "Dur", "Response", "Reserve", "BM", "Wholesale", "Imbalance", "CM (input)", "Total GBP/MW/yr"],
                out, right=set(range(2, 11)))

@@ -28,7 +28,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--find", metavar="TEXT", help="search the Elexon BMU reference list and exit")
     m = p.add_argument_group("method")
     m.add_argument("--price-ref", choices=["mid", "system"], default="mid", help="wholesale reference price (default mid)")
-    m.add_argument("--imbalance-method", choices=["util", "balance", "none"], default="util", help="how to model response energy (default util)")
+    m.add_argument("--imbalance-method", choices=["auto", "metered", "util", "balance", "none"], default="auto",
+                   help="imbalance / response energy: auto picks metered for secondary (V) units, falling back to util (default auto)")
     m.add_argument("--rte", type=float, default=0.85, help="round-trip efficiency for the balance method (default 0.85)")
     for prod in RESPONSE_PRODUCTS:
         m.add_argument(f"--util-{prod.lower()}", type=float, default=DEFAULT_UTIL[prod], metavar="X",
@@ -97,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\nModelled range, GBP/MW/year: low {report._money(res.annual(s, s.low))} / "
                   f"central {report._money(res.annual(s))} / high {report._money(res.annual(s, s.high))}")
     if any(abs(s.days - window.days) > 1e-6 for s in res.streams):
-        print(f"\nWindow incomplete: requested {window.days:.2f} days; each stream annualised on its own days covered.")
+        print(f"\nCoverage incomplete (requested {window.days:.2f} days): each stream is annualised on its own days covered.")
     for n in res.notes:
         if n.startswith("WARNING"):
             print("\n" + n)
