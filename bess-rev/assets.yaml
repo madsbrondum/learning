@@ -1,0 +1,11 @@
+# Assets for `bess-rev --compare assets.yaml --month YYYY-MM`.
+# bmu          Elexon BMU id (PN, acceptances)
+# auction_unit NGC name, as it appears in NESO auction results. Check the pair with
+#              `bess-rev --find <text>`; do not guess one from the other.
+# cm_gbp_per_mw_year is optional and reported separately.
+assets:
+  - name: Danske AG-DSK01H
+    bmu: V__HDSKC001
+    auction_unit: AG-DSK01H
+    mw: 25
+    mwh: 50
