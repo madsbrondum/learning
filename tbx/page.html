@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Daily TBx spreads</title>
-<meta name="claude:search" content="Daily dashboard of day-ahead top-bottom (TB1, TB2, TB4) power price spreads for Great Britain, Germany, France, the Netherlands, Belgium and Austria. Compare each market with its 30-day average, read annualised € per MW per year, see the cheapest and dearest hours, and follow about two months of history. Cobalt title band over white chart panels.">
+<meta name="claude:search" content="Daily dashboard of day-ahead top-bottom (TB1, TB2, TB4) power price spreads for Great Britain, Germany, France, the Netherlands, Belgium and Austria. Compare each market with its 30-day average, read annualised € per MW per year and a short report on what is driving the spread, see the cheapest and dearest hours, and follow about two months of history. Cobalt title band over white chart panels.">
 <meta name="viewport" content="width=device-width">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@600&display=swap">
 <style>
@@ -29,6 +29,7 @@ svg text{fill:var(--dim);font:13px Inter,sans-serif}
 .scroll{overflow-x:auto;margin-top:16px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th,td{text-align:right;padding:9px 10px;border-bottom:1px solid var(--rule);white-space:nowrap}th{font-size:14px}
 th:first-child,td:first-child{text-align:left;padding-left:0}
+#rep p{font-size:17px}#drv .name{white-space:normal;position:static;width:auto}#drv th{white-space:normal}td.g{font-weight:600;padding-top:18px;border-bottom:1px solid var(--ink)}
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:5px 9px;font-size:14px;z-index:9}
 @media(max-width:600px){table{font-size:13px}.row{grid-template-columns:minmax(0,1fr) auto;gap:6px 12px}.track{grid-row:2;grid-column:1/-1}.val{text-align:right}.name{position:sticky;left:0;background:var(--bg)}}
 </style></head><body>
@@ -38,6 +39,9 @@ th:first-child,td:first-child{text-align:left;padding-left:0}
 <label><input type="radio" name="x" id="x2" value="2" checked><span>TB2</span></label>
 <label><input type="radio" name="x" id="x4" value="4"><span>TB4</span></label></fieldset></div></header>
 <section class="band"><div class="in"><h2 id="t1"></h2><p class="dim" id="n1"></p><div id="bars" style="margin-top:16px"></div></div></section>
+<section class="band"><div class="in" style="border-top:3px solid var(--ink);padding-top:24px"><h2 id="rh">What is driving the spread</h2><div id="rep"></div>
+<h3 style="margin-top:28px" id="eh"></h3><p class="dim">Average price of those hours, €/MWh, against the usual level over the previous 30 days.</p><div class="scroll"><table id="ends"></table></div>
+<h3 style="margin-top:32px">Drivers</h3><p class="dim">“Link with TB2” is the correlation with that market’s TB2 over the previous 30 days, from −1 to +1. Near zero means the driver has not explained the spread lately. GB forecasts are the latest issued for each hour.</p><div class="scroll"><table id="drv"></table></div><p class="dim" id="miss"></p></div></section>
 <section class="band zone"><div class="in"><h2>Cheapest and dearest hours</h2>
 <p class="dim">Hourly price, €/MWh, by CET hour (GB clocks are one hour behind).<br><i class="key" style="background:var(--blue);margin-left:0"></i>Cheapest <i class="key" style="background:var(--orange)"></i>Dearest <i class="key" style="background:var(--idle)"></i>Other hours</p>
 <div class="grid" id="shape"></div></div></section>
@@ -45,6 +49,7 @@ th:first-child,td:first-child{text-align:left;padding-left:0}
 <div class="scroll"><table id="all"></table></div><h3 style="margin-top:32px">Annualised, € per MW per year</h3><p class="dim">Thousands of euros: the daily spread × 365. A run rate, not a forecast; the 30-day average is steadier than a single day.</p><div class="scroll"><table id="year"></table></div><h3 style="margin-top:32px">Great Britain in pounds</h3><div class="scroll"><table id="gbp"></table></div></div></section>
 <section class="band zone"><div class="in"><h2 id="t2"></h2><p class="dim">€ per MW per day, same scale in every panel. The dashed line is the 30-day average.</p><div class="grid" id="hist"></div></div></section>
 <footer class="band"><div class="in dim"><p>TBx is the sum of the x dearest hours minus the sum of the x cheapest hours in the delivery day (midnight to midnight CET). It ignores the order of the hours, so a battery starting the day empty may capture less: see “in order”. All figures are before losses, fees and degradation.</p>
+<p>Drivers: Elexon (GB demand and wind forecasts), National Gas (gas price), Nord Pool (scheduled cross-border flows), Energy-Charts (German wind and solar forecasts).</p>
 <p>Source: Nord Pool day-ahead prices. GB is the N2EX hourly auction, converted at Nord Pool’s rate for the day. Germany includes Luxembourg. <span id="built"></span></p></div></footer>
 <div id="tip" hidden></div>
 <script>{
@@ -74,12 +79,18 @@ function draw(){
   {const s=H[i],{W,h,L,y,g}=frame(s,hs),v=m.hist[x],n=v.length,X=k=>L+4+k*(W-L-10)/(n-1),w=(W-L)/n;
   s.innerHTML=g+`<line x1="${L}" x2="${W}" y1="${y(m.avg[x])}" y2="${y(m.avg[x])}" stroke="var(--dim)" stroke-dasharray="4 4"/><polyline fill="none" stroke="var(--blue)" stroke-width="2" stroke-linejoin="round" points="${v.map((q,k)=>X(k)+','+y(q)).join(' ')}"/><circle cx="${X(n-1)}" cy="${y(v[n-1])}" r="4.5" fill="var(--blue)" stroke="var(--bg)" stroke-width="2"/><text x="${L}" y="${h-4}">${sh(D.dates[0])}</text><text x="${W}" y="${h-4}" text-anchor="end">${sh(D.day)}</text>`+v.map((q,k)=>`<rect x="${X(k)-w/2}" width="${w}" y="0" height="${h-22}" fill="transparent" data-t="${sh(D.dates[k])}: ${f0(q)}"/>`).join('')}
  });
+ $('eh').textContent=`Where the TB${x} came from`;
+ $('ends').innerHTML=`<thead><tr><th class="name">€/MWh</th><th>${x>1?x+' dearest hours':'Dearest hour'}</th><th>Usual</th><th>${x>1?x+' cheapest hours':'Cheapest hour'}</th><th>Usual</th><th>Day average</th><th>Usual</th></tr></thead><tbody>`+M.map(m=>{const p=m.parts[x];return `<tr><td class="name">${m.name}</td>${[p[0],p[2],p[1],p[3],m.mean,m.meanAvg].map(v=>`<td>${c(v)}</td>`).join('')}</tr>`}).join('')+'</tbody>';
  $('t2').textContent=`TB${x} over the last ${D.dates.length} days`;
 }
 const c=v=>v.toFixed(0);
 $('all').innerHTML='<thead><tr><th class="name">Market</th>'+['TB1','TB2','TB4','TB1 in order','TB2 in order','TB4 in order','TB1 native','TB2 native','TB4 native'].map(t=>`<th>${t}</th>`).join('')+'</tr></thead><tbody>'+M.map(m=>`<tr><td class="name">${m.name}</td>${['tb','ordered','native'].map(k=>XS.map(q=>`<td>${c(m[k][q])}</td>`).join('')).join('')}</tr>`).join('')+'</tbody>';
 $('year').innerHTML='<thead><tr><th class="name">€k/MW/year</th>'+[sh(D.day),D.normDays+'-day avg','Avg in order'].flatMap(t=>XS.map(q=>`<th>TB${q}<br>${t}</th>`)).join('')+'</tr></thead><tbody>'+M.map(m=>`<tr><td class="name">${m.name}</td>${['day','avg','avgOrdered'].map(k=>XS.map(q=>`<td>${c(m.year[k][q]/1000)}</td>`).join('')).join('')}</tr>`).join('')+'</tbody>';
 $('gbp').innerHTML='<thead><tr><th>£ per MW</th><th>TB1</th><th>TB2</th><th>TB4</th></tr></thead><tbody>'+[['Hourly auction',D.gbp.n2ex],['Half-hourly auction',D.gbp.hh]].map(([n,r])=>`<tr><td>${n}</td>${XS.map(q=>`<td>${r?c(r[q]):'Not out yet'}</td>`).join('')}</tr>`).join('')+'</tbody>';
+const esc=s=>String(s).replace(/[&<>"']/g,ch=>'&#'+ch.charCodeAt(0)+';'),n1=v=>v==null?'–':(v<=-0.05?'−':'')+Math.abs(v).toFixed(1);
+if(D.report){$('rh').textContent=D.report[0];$('rep').innerHTML=D.report.slice(1).map(p=>`<p>${esc(p)}</p>`).join('')}
+{let g='';$('drv').innerHTML=`<thead><tr><th class="name">Driver</th><th>${sh(D.day)}</th><th>${D.normDays}-day average</th><th>Link with TB2</th></tr></thead><tbody>`+D.drivers.rows.map(r=>(r.group!=g?`<tr><td class="g name" colspan="4">${esc(g=r.group)}</td></tr>`:'')+`<tr><td class="name">${esc(r.name)}, ${esc(r.unit)}${r.note?`<br><small class="dim">${esc(r.note)}</small>`:''}</td><td>${n1(r.day)}</td><td>${n1(r.avg)}</td><td>${r.r==null?'–':(r.r<0?'−':'+')+Math.abs(r.r).toFixed(2)}</td></tr>`).join('')+'</tbody>';
+$('miss').textContent=D.drivers.missing.length?'Not available today: '+[...new Set(D.drivers.missing.map(s=>s.split(':')[0]))].join(', ')+'.':''}
 $('built').textContent=`Updated ${D.built}.`;
 for(const r of document.querySelectorAll('[name=x]'))r.addEventListener('change',()=>{x=+r.value;try{localStorage.tbx=x}catch{}draw()});
 const ro=new ResizeObserver(draw);ro.observe($('shape'));draw();

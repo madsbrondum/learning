@@ -1,6 +1,9 @@
 """Daily TBx spreads for GB and CWE from Nord Pool's public day-ahead prices.
 
-    python3 tbx.py OUT.html
+    python3 tbx.py OUT.html                 fetch everything, write the page and facts.json
+    python3 tbx.py OUT.html REPORT.txt      same data (reuses facts.json), with a written report
+
+REPORT.txt is plain text: the first line is its headline, blank lines separate paragraphs.
 
 TBx = sum of the x dearest hours minus sum of the x cheapest hours of the
 delivery day: gross EUR per MW per day, perfect foresight, no losses.
@@ -12,6 +15,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+import drivers
 
 HERE = Path(__file__).resolve().parent
 API = "https://dataportal-api.nordpoolgroup.com/api/DayAheadPrices"
@@ -135,7 +140,11 @@ def build():
     for a, name in {"GB": "Great Britain", **CWE}.items():
         m = cur["m"][a]
         past = {x: [r["m"][a]["tb"][x] for r in norm] for x in XS}
+        ends = lambda p, x: (statistics.fmean(sorted(p)[-x:]), statistics.fmean(sorted(p)[:x]))
+        parts = {x: [round(v, 1) for v in (*ends(m["p"], x), *map(statistics.fmean, zip(*(ends(r["m"][a]["p"], x) for r in norm))))] for x in XS}
         markets.append({
+            "parts": parts, "mean": round(statistics.fmean(m["p"]), 1), "neg": sum(v < 0 for v in m["p"]),
+            "meanAvg": round(statistics.fmean(statistics.fmean(r["m"][a]["p"]) for r in norm), 1),
             "name": name, "hours": m["hours"], "p": [round(v, 2) for v in m["p"]],
             **{k: {x: round(m[k][x], 1) for x in XS} for k in ("tb", "ordered", "native")},
             "avg": {x: round(statistics.fmean(past[x]), 1) for x in XS},
@@ -144,7 +153,11 @@ def build():
                 "avg": {x: statistics.fmean(past[x]) for x in XS},
                 "avgOrdered": {x: statistics.fmean(r["m"][a]["ordered"][x] for r in norm) for x in XS}}.items()},
             "hist": {x: [round((hist[d] if d in hist else cur)["m"][a]["tb"][x], 1) for d in dates] for x in XS}})
-    return {"day": str(day), "tomorrow": day > today, "final": cur["final"], "fx": cur["fx"],
+    ndays = [d for d in sorted(hist) if d >= day - timedelta(days=NORM)] + [day]
+    tb2 = {a: {d: (hist[d] if d in hist else cur)["m"][a]["tb"][2] for d in ndays} for a in ("GB", *CWE)}
+    price = {a: {d: statistics.fmean((hist[d] if d in hist else cur)["m"][a]["p"]) for d in ndays} for a in tb2}
+    drv = drivers.gather(day, ndays, tb2, CWE, price)
+    return {"drivers": drv, "day": str(day), "tomorrow": day > today, "final": cur["final"], "fx": cur["fx"],
             "built": datetime.now(CET).strftime("%d %b %Y, %H:%M CET" if not datetime.now(CET).dst() else "%d %b %Y, %H:%M CEST"),
             "normDays": len(norm), "dates": [str(d) for d in dates],
             "gbp": {"n2ex": {x: round(cur["m"]["GB"]["tb"][x] * cur["fx"], 1) for x in XS},
@@ -157,7 +170,21 @@ if __name__ == "__main__":
     assert tb([10, 20, 30, 40], 1) == 30 and tb([10, 20, 30, 40], 2) == 40
     assert tb([10, 10, 20, 40], 1, 2) == 20
     assert tb_ordered([40, 10, 30, 5], 1) == 20
-    data = build()
+    facts = HERE / "facts.json"
+    if len(sys.argv) > 2:
+        data = json.loads(facts.read_text())
+        text = Path(sys.argv[2]).read_text().strip()
+        if not text:
+            raise SystemExit("The report file is empty")
+        data["report"] = [p.strip() for p in text.split("\n\n") if p.strip()]
+    else:
+        data = build()
+        facts.write_text(json.dumps(data))
+    for m in data["markets"]:  # json turns the TBx keys into strings
+        for k in ("tb", "ordered", "native", "avg", "parts"):
+            m[k] = {int(x): v for x, v in m[k].items()}
+        m["year"] = {k: {int(x): v for x, v in vals.items()} for k, vals in m["year"].items()}
+    data["gbp"] = {k: v and {int(x): q for x, q in v.items()} for k, v in data["gbp"].items()}
     page = (HERE / "page.html").read_text().replace("/*DATA*/null", json.dumps(data).replace("<", "\\u003c"))
     Path(sys.argv[1]).write_text(page)
     print(data["day"], "tomorrow" if data["tomorrow"] else "TODAY (tomorrow not published yet)",
@@ -169,3 +196,13 @@ if __name__ == "__main__":
     for m in data["markets"]:
         print(f"{m['name']:14}", " ".join(f"TB{x} {m['year']['day'][x]:7} (30-day avg {m['year']['avg'][x]:7}, in order {m['year']['avgOrdered'][x]:7})" for x in XS))
     print("GBP", data["gbp"])
+    print("Price level and ends, EUR/MWh (day, then 30-day average):")
+    for m in data["markets"]:
+        p = m["parts"][2]
+        print(f"{m['name']:14} mean {m['mean']:6.1f} ({m['meanAvg']:6.1f})  2 dearest {p[0]:6.1f} ({p[2]:6.1f})  2 cheapest {p[1]:6.1f} ({p[3]:6.1f})  negative hours {m['neg']}")
+    print("Drivers (day | average of comparison days | r with that market's TB2 over those days):")
+    for r in data["drivers"]["rows"]:
+        print(f"{r['group']:14} {r['name']:38} {r['day']:8} | {r['avg']} | r {r['r']} | n {r['n']} {r['unit']} {r['note']}")
+    for x in data["drivers"]["missing"]:
+        print("MISSING", x)
+    print("report:", "included" if data.get("report") else "none")

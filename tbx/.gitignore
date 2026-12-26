@@ -1,3 +1,6 @@
 data/
 *.pyc
+__pycache__/
 out.html
+facts.json
+report.txt
