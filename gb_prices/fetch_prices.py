@@ -4,8 +4,11 @@ day_ahead(start, end)     N2EX day-ahead auction, from Nord Pool. The real thing
                           only about the last two months are public.
 market_index(start, end)  APX market index, from Elexon. Years of history, but it is an
                           index of short-term trades, not the day-ahead auction price.
+gas_price(start, end)     System Average Price (SAP) of gas, daily, from National Gas.
+                          Each gas day is published at about 11:40 the next morning.
 """
 
+import io
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -15,6 +18,7 @@ import requests
 
 NORD_POOL = "https://dataportal-api.nordpoolgroup.com/api/DayAheadPrices"
 ELEXON = "https://data.elexon.co.uk/bmrs/api/v1/balancing/pricing/market-index"
+NATIONAL_GAS = "https://data.nationalgas.com/api/find-gas-data-download"
 
 
 def _get(url, params, attempts=4):
@@ -73,3 +77,17 @@ def market_index(start, end):
     s = df.set_index(pd.to_datetime(df["startTime"], utc=True))["price"].astype("float64")
     s = s[~s.index.duplicated()].sort_index()
     return s.resample("h").mean().rename("market_index").rename_axis("time_utc")
+
+
+def gas_price(start, end):
+    """Gas days start..end inclusive, in GBP/MWh of gas, stamped 00:00 UTC."""
+    r = _get(NATIONAL_GAS, {
+        "applicableFor": "Y", "dateFrom": start.isoformat(),
+        "dateTo": end.isoformat(), "dateType": "GASDAY", "latestFlag": "Y",
+        "ids": "PUBOB603", "type": "CSV"})
+    r.raise_for_status()
+    df = pd.read_csv(io.StringIO(r.text))
+    days = pd.to_datetime(df["Applicable For"], format="%d/%m/%Y", utc=True)
+    # Published in pence per kWh; 1 p/kWh = 10 GBP/MWh
+    s = (df["Value"].astype("float64") * 10).set_axis(days).sort_index()
+    return s.rename("gas").rename_axis("time_utc")

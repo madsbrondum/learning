@@ -20,3 +20,18 @@ def test_market_index_averages_half_hours_and_drops_no_trade(monkeypatch):
     s = fp.market_index(date(2025, 1, 1), date(2025, 1, 1))
     assert s.tolist() == [20, 50]
     assert s.index[0] == pd.Timestamp("2025-01-01", tz="UTC")
+
+
+def test_gas_price_reads_uk_dates_and_converts_units(monkeypatch):
+    class Reply:
+        text = ('Applicable At,Applicable For,Data Item,Value\n'
+                '06/02/2025 11:40:00,05/02/2025,"SAP, Actual Day",4.5\n'
+                '05/02/2025 11:40:00,04/02/2025,"SAP, Actual Day",4.0\n')
+
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setattr(fp, "_get", lambda url, params: Reply())
+    s = fp.gas_price(date(2025, 2, 4), date(2025, 2, 5))
+    assert s.tolist() == [40, 45]
+    assert s.index[0] == pd.Timestamp("2025-02-04", tz="UTC")
