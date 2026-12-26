@@ -80,3 +80,30 @@ def test_demand_forecast_uses_latest_version_before_the_auction(monkeypatch):
     monkeypatch.setattr(fp, "_get", lambda url, params: Reply())
     s = fp.demand_forecast(date(2025, 6, 11), date(2025, 6, 11))
     assert s.tolist() == [22]
+
+
+def test_availability_uses_latest_version_for_the_delivery_day(monkeypatch):
+    def row(published, day, fuel, mw):
+        return {"publishTime": f"2025-06-10T{published}:00:00Z",
+                "forecastDate": day, "fuelType": fuel, "outputUsable": mw}
+
+    class Reply:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"data": [
+                row(21, "2025-06-12", "NUCLEAR", 4500),
+                row(21, "2025-06-12", "INTFR", 2000),
+                row(21, "2025-06-12", "INTNED", 1000),
+                row(21, "2025-06-12", "WIND", 9000),
+                row(21, "2025-06-13", "NUCLEAR", 1),
+                row(20, "2025-06-12", "NUCLEAR", 2),
+            ]}
+
+    asked = []
+    monkeypatch.setattr(
+        fp, "_get", lambda url, params: asked.append(params) or Reply())
+    df = fp.availability(date(2025, 6, 12), date(2025, 6, 12))
+    assert df.iloc[0].to_dict() == {"nuclear": 4.5, "interconnectors": 3.0}
+    assert asked[0]["publishDateTimeTo"] == "2025-06-10T21:30Z"

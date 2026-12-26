@@ -13,6 +13,9 @@ carbon_price()            UK allowance (UKA), monthly average in GBP/tCO2, from 
 demand_forecast(start, end)
                           National demand forecast in GW, hourly, from Elexon (made by
                           NESO), as it stood at 09:15 UK time on the day before delivery.
+availability(start, end)  Nuclear and interconnector capacity expected to be usable, in
+                          GW, daily, from Elexon, as it stood on the evening two days
+                          before delivery.
 """
 
 import html
@@ -29,6 +32,7 @@ NORD_POOL = "https://dataportal-api.nordpoolgroup.com/api/DayAheadPrices"
 ELEXON = "https://data.elexon.co.uk/bmrs/api/v1/balancing/pricing/market-index"
 NATIONAL_GAS = "https://data.nationalgas.com/api/find-gas-data-download"
 DEMAND = "https://data.elexon.co.uk/bmrs/api/v1/datasets/NDF"
+AVAILABILITY = "https://data.elexon.co.uk/bmrs/api/v1/datasets/FOU2T14D"
 GOV_UK_CARBON = (
     "https://www.gov.uk/api/content/government/publications/"
     "taking-part-in-the-uk-emissions-trading-scheme-markets/"
@@ -168,3 +172,32 @@ def demand_forecast(start, end):
         parts = [p for p in pool.map(_demand_one, days) if len(p)]
     s = pd.concat(parts).sort_index().astype("float64")
     return s.resample("h").mean().rename("demand").rename_axis("time_utc")
+
+
+def _availability_one(day):
+    # Published hourly, from two days ahead. After 22:00 UTC in summer the UK date has
+    # moved on and the day we want has dropped out, so stop at 21:30.
+    published = day - timedelta(days=2)
+    r = _get(AVAILABILITY, {
+        "publishDateTimeFrom": f"{published}T18:30Z",
+        "publishDateTimeTo": f"{published}T21:30Z", "format": "json"})
+    r.raise_for_status()
+    df = pd.DataFrame(r.json()["data"])
+    if df.empty:
+        return None
+    df = df[df["forecastDate"] == day.isoformat()]
+    df = df[df["publishTime"] == df["publishTime"].max()]
+    if df.empty:
+        return None
+    usable = df.set_index("fuelType")["outputUsable"].astype("float64") / 1000
+    links = usable[usable.index.str.startswith("INT")]
+    return {"time_utc": pd.Timestamp(day, tz="UTC"),
+            "nuclear": usable["NUCLEAR"], "interconnectors": links.sum()}
+
+
+def availability(start, end):
+    """Delivery days start..end inclusive, stamped 00:00 UTC."""
+    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+    with ThreadPoolExecutor(4) as pool:
+        rows = [row for row in pool.map(_availability_one, days) if row]
+    return pd.DataFrame(rows).set_index("time_utc")
