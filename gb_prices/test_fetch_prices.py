@@ -56,3 +56,27 @@ def test_carbon_price_assigns_averages_to_the_right_months(monkeypatch):
     s = fp.carbon_price()
     assert {f"{t:%Y-%m}": p for t, p in s.items()} == {
         "2025-10": 55.54, "2025-11": 57.41, "2025-12": 62.13}
+
+
+def test_demand_forecast_uses_latest_version_before_the_auction(monkeypatch):
+    def row(published, start, demand):
+        return {"publishTime": published, "startTime": start,
+                "demand": demand, "boundary": "N"}
+
+    class Reply:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"data": [
+                row("2025-06-10T07:46:00Z", "2025-06-10T23:00:00Z", 22000),
+                row("2025-06-10T07:16:00Z", "2025-06-10T23:00:00Z", 21000),
+                # Published 09:46 UK time, after the auction
+                row("2025-06-10T08:46:00Z", "2025-06-10T23:00:00Z", 99000),
+                # Belongs to the previous delivery day
+                row("2025-06-10T07:46:00Z", "2025-06-10T21:30:00Z", 99000),
+            ]}
+
+    monkeypatch.setattr(fp, "_get", lambda url, params: Reply())
+    s = fp.demand_forecast(date(2025, 6, 11), date(2025, 6, 11))
+    assert s.tolist() == [22]

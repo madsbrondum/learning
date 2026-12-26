@@ -1,4 +1,6 @@
-"""Fetch GB power prices as hourly UTC series, in GBP/MWh.
+"""Fetch GB power prices and what drives them, as UTC series.
+
+Power prices are hourly, in GBP/MWh.
 
 day_ahead(start, end)     N2EX day-ahead auction, from Nord Pool. The real thing, but
                           only about the last two months are public.
@@ -8,6 +10,9 @@ gas_price(start, end)     System Average Price (SAP) of gas, daily, from Nationa
                           Each gas day is published at about 11:40 the next morning.
 carbon_price()            UK allowance (UKA), monthly average in GBP/tCO2, from GOV.UK.
                           Published around the 10th to 14th of the following month.
+demand_forecast(start, end)
+                          National demand forecast in GW, hourly, from Elexon (made by
+                          NESO), as it stood at 09:15 UK time on the day before delivery.
 """
 
 import html
@@ -23,6 +28,7 @@ import requests
 NORD_POOL = "https://dataportal-api.nordpoolgroup.com/api/DayAheadPrices"
 ELEXON = "https://data.elexon.co.uk/bmrs/api/v1/balancing/pricing/market-index"
 NATIONAL_GAS = "https://data.nationalgas.com/api/find-gas-data-download"
+DEMAND = "https://data.elexon.co.uk/bmrs/api/v1/datasets/NDF"
 GOV_UK_CARBON = (
     "https://www.gov.uk/api/content/government/publications/"
     "taking-part-in-the-uk-emissions-trading-scheme-markets/"
@@ -129,3 +135,36 @@ def carbon_price():
     s = pd.Series(prices, name="carbon").sort_index()
     s.index = s.index.to_timestamp().tz_localize("UTC")
     return s.rename_axis("time_utc")
+
+
+def _demand_one(day):
+    """Latest forecast for each half-hour of one delivery day, seen from the auction."""
+    def uk(d, clock):
+        return pd.Timestamp(f"{d} {clock}", tz="Europe/London").tz_convert("UTC")
+
+    before = day - timedelta(days=1)
+    # The 08:45 run covers delivery from 05:00; the 08:15 one covers the hours before.
+    r = _get(DEMAND, {
+        "publishDateTimeFrom": f"{uk(before, '08:00'):%Y-%m-%dT%H:%MZ}",
+        "publishDateTimeTo": f"{uk(before, '09:15'):%Y-%m-%dT%H:%MZ}",
+        "format": "json"})
+    r.raise_for_status()
+    df = pd.DataFrame(r.json()["data"])
+    if df.empty:
+        return pd.Series(dtype="float64")
+    df = df[df["boundary"] == "N"]
+    start, published = (pd.to_datetime(df[c], utc=True)
+                        for c in ["startTime", "publishTime"])
+    keep = ((published <= uk(before, "09:15"))
+            & (start >= uk(before, "23:00")) & (start < uk(day, "23:00")))
+    df = df.assign(start=start, published=published)[keep].sort_values("published")
+    return df.drop_duplicates("start", keep="last").set_index("start")["demand"] / 1000
+
+
+def demand_forecast(start, end):
+    """Delivery days start..end inclusive (23:00 to 23:00 UK time)."""
+    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+    with ThreadPoolExecutor(4) as pool:
+        parts = [p for p in pool.map(_demand_one, days) if len(p)]
+    s = pd.concat(parts).sort_index().astype("float64")
+    return s.resample("h").mean().rename("demand").rename_axis("time_utc")
