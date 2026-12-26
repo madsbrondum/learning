@@ -35,3 +35,24 @@ def test_gas_price_reads_uk_dates_and_converts_units(monkeypatch):
     s = fp.gas_price(date(2025, 2, 4), date(2025, 2, 5))
     assert s.tolist() == [40, 45]
     assert s.index[0] == pd.Timestamp("2025-02-04", tz="UTC")
+
+
+def test_carbon_price_assigns_averages_to_the_right_months(monkeypatch):
+    def row(*cells):
+        return "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>"
+
+    class Reply:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"details": {"body": "<table>" + row(
+                "Jan-26", "ref", "£124.44", "Oct, Nov, Dec", "£55.54", "£57.41",
+                "£62.13", "No") + row(
+                "Feb-26", "ref", "£124.45", "Nov, Dec, Jan", "£57.41", "£62.13",
+                "TBD", "No*") + "</table>"}}
+
+    monkeypatch.setattr(fp, "_get", lambda url, params: Reply())
+    s = fp.carbon_price()
+    assert {f"{t:%Y-%m}": p for t, p in s.items()} == {
+        "2025-10": 55.54, "2025-11": 57.41, "2025-12": 62.13}

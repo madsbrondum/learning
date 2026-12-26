@@ -6,9 +6,13 @@ market_index(start, end)  APX market index, from Elexon. Years of history, but i
                           index of short-term trades, not the day-ahead auction price.
 gas_price(start, end)     System Average Price (SAP) of gas, daily, from National Gas.
                           Each gas day is published at about 11:40 the next morning.
+carbon_price()            UK allowance (UKA), monthly average in GBP/tCO2, from GOV.UK.
+                          Published around the 10th to 14th of the following month.
 """
 
+import html
 import io
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -19,6 +23,11 @@ import requests
 NORD_POOL = "https://dataportal-api.nordpoolgroup.com/api/DayAheadPrices"
 ELEXON = "https://data.elexon.co.uk/bmrs/api/v1/balancing/pricing/market-index"
 NATIONAL_GAS = "https://data.nationalgas.com/api/find-gas-data-download"
+GOV_UK_CARBON = (
+    "https://www.gov.uk/api/content/government/publications/"
+    "taking-part-in-the-uk-emissions-trading-scheme-markets/"
+    "cost-containment-mechanism-ccm-trigger-prices-and-average-monthly-prices-full-table"
+)
 
 
 def _get(url, params, attempts=4):
@@ -91,3 +100,32 @@ def gas_price(start, end):
     # Published in pence per kWh; 1 p/kWh = 10 GBP/MWh
     s = (df["Value"].astype("float64") * 10).set_axis(days).sort_index()
     return s.rename("gas").rename_axis("time_utc")
+
+
+def carbon_price():
+    """Every published month, stamped with the first day of the month it covers.
+
+    Each table row is named after the month *following* a run of 3 or 6 monthly
+    averages, so the last price in the row belongs to the month before it.
+    """
+    r = _get(GOV_UK_CARBON, {})
+    r.raise_for_status()
+    prices = {}
+    for row in re.findall(r"<tr.*?</tr>", r.json()["details"]["body"], re.S):
+        cells = [html.unescape(re.sub("<[^>]+>", "", c)).strip()
+                 for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+        if not cells or not re.fullmatch(r"[A-Z][a-z]{2}-\d\d", cells[0]):
+            continue
+        after = pd.to_datetime(cells[0], format="%b-%y").to_period("M")
+        averages = cells[4:-1]
+        for i, text in enumerate(averages):
+            if not text.startswith("£"):  # "TBD"
+                continue
+            month, price = after - (len(averages) - i), float(text[1:])
+            if prices.setdefault(month, price) != price:
+                raise ValueError(f"GOV.UK gives two prices for {month}")
+    if not prices:
+        raise ValueError("no carbon prices found: has the GOV.UK table changed?")
+    s = pd.Series(prices, name="carbon").sort_index()
+    s.index = s.index.to_timestamp().tz_localize("UTC")
+    return s.rename_axis("time_utc")
