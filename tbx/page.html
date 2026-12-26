@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Daily TBx spreads</title>
+<meta name="claude:search" content="Daily dashboard of day-ahead top-bottom (TB1, TB2, TB4) power price spreads for Great Britain, Germany, France, the Netherlands, Belgium and Austria. Compare each market with its 30-day average, see the cheapest and dearest hours, and follow about two months of history. Cobalt title band over white chart panels.">
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#111522,#eef0f8);--dim:light-dark(#555c70,#a3aac0);--zone:light-dark(#eef2ff,#141a2e);--rule:light-dark(#cfd6ea,#2c3553);--blue:light-dark(#257de0,#338ced);--orange:light-dark(#f47230,#e76624);--idle:light-dark(#b9c0d2,#4a5370)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,3.5vw,48px) max(5vw,16px)}.in{max-width:1240px;margin:auto}
+header{background:#1240e0;color:#fff}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0}
+h1{font-size:clamp(32px,4.6vw,50px);max-width:22ch;line-height:1.05}h2{font-size:26px}h3{font-size:18px}
+p{margin:8px 0 0;max-width:70ch}.dim{color:var(--dim);font-size:14px}
+fieldset{border:0;padding:0;margin:20px 0 0;display:flex;flex-wrap:wrap;gap:8px}legend{padding:0 0 6px;font-size:14px}
+label{position:relative}label input{position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+label span{display:flex;align-items:center;min-height:44px;padding:0 18px;border:1px solid #fff;font-weight:600}
+input:checked+span{background:#fff;color:#1240e0}input:focus-visible+span{outline:3px solid #fff;outline-offset:3px}
+.row{display:grid;grid-template-columns:130px minmax(0,1fr) 170px;gap:14px;align-items:center;padding:9px 0;border-top:1px solid var(--rule)}
+.track{position:relative;height:28px}.bar{height:100%;background:var(--blue);border-radius:0 4px 4px 0}
+.tick{position:absolute;top:-4px;bottom:-4px;width:3px;background:var(--ink);box-shadow:0 0 0 2px var(--bg)}
+.val b{font:600 22px/1.1 "Space Grotesk",Inter,sans-serif}.val small{display:block;font-size:13px;color:var(--dim)}
+.zone{background:var(--zone)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px;margin-top:20px}
+.card{background:var(--bg);padding:16px}.card svg{display:block;width:100%;height:170px;margin-top:8px}
+svg text{fill:var(--dim);font:13px Inter,sans-serif}
+.key{display:inline-block;width:12px;height:12px;margin:0 5px 0 12px;vertical-align:-1px}
+.scroll{overflow-x:auto;margin-top:16px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:9px 10px;border-bottom:1px solid var(--rule);white-space:nowrap}th{font-size:14px}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:5px 9px;font-size:14px;z-index:9}
+@media(max-width:600px){table{font-size:13px}.row{grid-template-columns:minmax(0,1fr) auto;gap:6px 12px}.track{grid-row:2;grid-column:1/-1}.val{text-align:right}.name{position:sticky;left:0;background:var(--bg)}}
+</style></head><body>
+<header class="band"><div class="in"><h1 id="head"></h1><p id="sub"></p>
+<fieldset><legend>Spread shown in the charts</legend>
+<label><input type="radio" name="x" id="x1" value="1"><span>TB1</span></label>
+<label><input type="radio" name="x" id="x2" value="2" checked><span>TB2</span></label>
+<label><input type="radio" name="x" id="x4" value="4"><span>TB4</span></label></fieldset></div></header>
+<section class="band"><div class="in"><h2 id="t1"></h2><p class="dim" id="n1"></p><div id="bars" style="margin-top:16px"></div></div></section>
+<section class="band zone"><div class="in"><h2>Cheapest and dearest hours</h2>
+<p class="dim">Hourly price, €/MWh, by CET hour (GB clocks are one hour behind).<br><i class="key" style="background:var(--blue);margin-left:0"></i>Cheapest <i class="key" style="background:var(--orange)"></i>Dearest <i class="key" style="background:var(--idle)"></i>Other hours</p>
+<div class="grid" id="shape"></div></div></section>
+<section class="band"><div class="in"><h2>All spreads</h2><p class="dim">€ per MW for the day. “In order” only counts charging hours that come before the discharging hours. “Native” uses 15-minute prices in CWE.</p>
+<div class="scroll"><table id="all"></table></div><h3 style="margin-top:32px">Great Britain in pounds</h3><div class="scroll"><table id="gbp"></table></div></div></section>
+<section class="band zone"><div class="in"><h2 id="t2"></h2><p class="dim">€ per MW per day, same scale in every panel. The dashed line is the 30-day average.</p><div class="grid" id="hist"></div></div></section>
+<footer class="band"><div class="in dim"><p>TBx is the sum of the x dearest hours minus the sum of the x cheapest hours in the delivery day (midnight to midnight CET). It ignores the order of the hours, so a battery starting the day empty may capture less: see “in order”. All figures are before losses, fees and degradation.</p>
+<p>Source: Nord Pool day-ahead prices. GB is the N2EX hourly auction, converted at Nord Pool’s rate for the day. Germany includes Luxembourg. <span id="built"></span></p></div></footer>
+<div id="tip" hidden></div>
+<script>{
+const D=/*DATA*/null,$=i=>document.getElementById(i),M=D.markets,XS=[1,2,4];
+const f0=v=>(v<0?'−':'')+'€'+Math.abs(v).toFixed(0),pct=(a,b)=>{const v=Math.round((a/b-1)*100);return v===0?'level with':Math.abs(v)+'% '+(v>0?'above':'below')};
+const dt=(s,o)=>new Date(s+'T12:00').toLocaleDateString('en-GB',o),long=dt(D.day,{weekday:'long',day:'numeric',month:'long'}),sh=s=>dt(s,{day:'numeric',month:'short'});
+let x=2;try{x=+localStorage.tbx||2}catch{}if(!XS.includes(x))x=2;$('x'+x).checked=true;
+const tip=$('tip');
+document.addEventListener('pointermove',e=>{const t=e.target.closest?.('[data-t]');tip.hidden=!t;if(t){tip.textContent=t.dataset.t;tip.style.left=Math.max(4,Math.min(e.clientX+12,innerWidth-tip.offsetWidth-8))+'px';tip.style.top=Math.max(4,e.clientY-40)+'px'}});
+const cards=(id)=>{$(id).innerHTML=M.map(m=>`<div class="card"><h3>${m.name}</h3><svg role="img" aria-label="${m.name}: ${id=='shape'?'hourly prices':'daily spread history'}"></svg></div>`).join('');return [...$(id).querySelectorAll('svg')]};
+const S=cards('shape'),H=cards('hist');
+const axis=(lo,hi)=>{const raw=(hi-lo)/3||1,p=10**Math.floor(Math.log10(raw)),s=[1,2,5,10].find(k=>k*p>=raw)*p,t=[];for(let v=Math.floor(lo/s)*s;v<hi+s;v+=s)t.push(v);return t};
+function draw(){
+ const lead=[...M].sort((a,b)=>b.tb[x]-a.tb[x]),top=lead[0];
+ $('head').textContent=`${top.name} has the widest TB${x}: ${f0(top.tb[x])} per MW`;
+ $('sub').textContent=`Day-ahead prices for ${long}. That is ${pct(top.tb[x],top.avg[x])} its ${D.normDays}-day average. A battery that must charge before it discharges could capture ${f0(top.ordered[x])}.`+(D.final?'':' These prices are preliminary.');
+ $('t1').textContent=`TB${x} by market, ${sh(D.day)}`;$('n1').textContent=`€ per MW for the day. The upright mark is each market’s average over the previous ${D.normDays} days.`;
+ const mx=Math.max(...M.flatMap(m=>[m.tb[x],m.avg[x]]));
+ $('bars').innerHTML=lead.map(m=>`<div class="row" data-t="${m.name}: ${f0(m.tb[x])}, average ${f0(m.avg[x])}"><strong>${m.name}</strong><div class="track"><div class="bar" style="width:${m.tb[x]/mx*98}%"></div><i class="tick" style="left:${m.avg[x]/mx*98}%"></i></div><div class="val"><b>${f0(m.tb[x])}</b><small>${pct(m.tb[x],m.avg[x])} average<br>${f0(m.ordered[x])} charging first</small></div></div>`).join('');
+ const all=M.flatMap(m=>m.p),ps=axis(Math.min(0,...all),Math.max(...all));
+ const hs=axis(0,Math.max(...M.flatMap(m=>m.hist[x])));
+ const frame=(s,t)=>{const W=s.clientWidth,h=170,L=42,B=22,y=v=>h-B-(v-t[0])/(t.at(-1)-t[0])*(h-B-10);s.setAttribute('viewBox',`0 0 ${W} ${h}`);return{W,h,L,y,g:t.map(v=>`<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--rule)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end">${v}</text>`).join('')}};
+ M.forEach((m,i)=>{
+  {const s=S[i],{W,h,L,y,g}=frame(s,ps),n=m.p.length,w=(W-L)/n,o=m.p.map((_,k)=>k).sort((a,b)=>m.p[a]-m.p[b]),lo=o.slice(0,x),hi=o.slice(-x);
+  s.innerHTML=g+m.p.map((v,k)=>{const X=L+k*w,c=lo.includes(k)?'blue':hi.includes(k)?'orange':'idle',a=y(Math.max(v,0)),b=y(Math.min(v,0));return `<rect x="${X+1}" width="${Math.max(1,w-2)}" y="${a}" height="${Math.max(1.5,b-a)}" fill="var(--${c})"/><rect x="${X}" width="${w}" y="0" height="${h-22}" fill="transparent" data-t="${m.hours[k]} €${v.toFixed(2)}/MWh"/>${k%6==0?`<text x="${X}" y="${h-4}">${m.hours[k]}</text>`:''}`}).join('')}
+  {const s=H[i],{W,h,L,y,g}=frame(s,hs),v=m.hist[x],n=v.length,X=k=>L+4+k*(W-L-10)/(n-1),w=(W-L)/n;
+  s.innerHTML=g+`<line x1="${L}" x2="${W}" y1="${y(m.avg[x])}" y2="${y(m.avg[x])}" stroke="var(--dim)" stroke-dasharray="4 4"/><polyline fill="none" stroke="var(--blue)" stroke-width="2" stroke-linejoin="round" points="${v.map((q,k)=>X(k)+','+y(q)).join(' ')}"/><circle cx="${X(n-1)}" cy="${y(v[n-1])}" r="4.5" fill="var(--blue)" stroke="var(--bg)" stroke-width="2"/><text x="${L}" y="${h-4}">${sh(D.dates[0])}</text><text x="${W}" y="${h-4}" text-anchor="end">${sh(D.day)}</text>`+v.map((q,k)=>`<rect x="${X(k)-w/2}" width="${w}" y="0" height="${h-22}" fill="transparent" data-t="${sh(D.dates[k])}: ${f0(q)}"/>`).join('')}
+ });
+ $('t2').textContent=`TB${x} over the last ${D.dates.length} days`;
+}
+const c=v=>v.toFixed(0);
+$('all').innerHTML='<thead><tr><th class="name">Market</th>'+['TB1','TB2','TB4','TB1 in order','TB2 in order','TB4 in order','TB1 native','TB2 native','TB4 native'].map(t=>`<th>${t}</th>`).join('')+'</tr></thead><tbody>'+M.map(m=>`<tr><td class="name">${m.name}</td>${['tb','ordered','native'].map(k=>XS.map(q=>`<td>${c(m[k][q])}</td>`).join('')).join('')}</tr>`).join('')+'</tbody>';
+$('gbp').innerHTML='<thead><tr><th>£ per MW</th><th>TB1</th><th>TB2</th><th>TB4</th></tr></thead><tbody>'+[['Hourly auction',D.gbp.n2ex],['Half-hourly auction',D.gbp.hh]].map(([n,r])=>`<tr><td>${n}</td>${XS.map(q=>`<td>${r?c(r[q]):'Not out yet'}</td>`).join('')}</tr>`).join('')+'</tbody>';
+$('built').textContent=`Updated ${D.built}.`;
+for(const r of document.querySelectorAll('[name=x]'))r.addEventListener('change',()=>{x=+r.value;try{localStorage.tbx=x}catch{}draw()});
+const ro=new ResizeObserver(draw);ro.observe($('shape'));draw();
+}</script></body></html>
