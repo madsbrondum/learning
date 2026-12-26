@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Daily TBx spreads</title>
-<meta name="claude:search" content="Daily dashboard of day-ahead top-bottom (TB1, TB2, TB4) power price spreads for Great Britain, Germany, France, the Netherlands, Belgium and Austria. Compare each market with its 30-day average, see the cheapest and dearest hours, and follow about two months of history. Cobalt title band over white chart panels.">
+<meta name="claude:search" content="Daily dashboard of day-ahead top-bottom (TB1, TB2, TB4) power price spreads for Great Britain, Germany, France, the Netherlands, Belgium and Austria. Compare each market with its 30-day average, read annualised € per MW per year, see the cheapest and dearest hours, and follow about two months of history. Cobalt title band over white chart panels.">
 <meta name="viewport" content="width=device-width">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@600&display=swap">
 <style>
@@ -42,13 +42,14 @@ th:first-child,td:first-child{text-align:left;padding-left:0}
 <p class="dim">Hourly price, €/MWh, by CET hour (GB clocks are one hour behind).<br><i class="key" style="background:var(--blue);margin-left:0"></i>Cheapest <i class="key" style="background:var(--orange)"></i>Dearest <i class="key" style="background:var(--idle)"></i>Other hours</p>
 <div class="grid" id="shape"></div></div></section>
 <section class="band"><div class="in"><h2>All spreads</h2><p class="dim">€ per MW for the day. “In order” only counts charging hours that come before the discharging hours. “Native” uses 15-minute prices in CWE.</p>
-<div class="scroll"><table id="all"></table></div><h3 style="margin-top:32px">Great Britain in pounds</h3><div class="scroll"><table id="gbp"></table></div></div></section>
+<div class="scroll"><table id="all"></table></div><h3 style="margin-top:32px">Annualised, € per MW per year</h3><p class="dim">Thousands of euros: the daily spread × 365. A run rate, not a forecast; the 30-day average is steadier than a single day.</p><div class="scroll"><table id="year"></table></div><h3 style="margin-top:32px">Great Britain in pounds</h3><div class="scroll"><table id="gbp"></table></div></div></section>
 <section class="band zone"><div class="in"><h2 id="t2"></h2><p class="dim">€ per MW per day, same scale in every panel. The dashed line is the 30-day average.</p><div class="grid" id="hist"></div></div></section>
 <footer class="band"><div class="in dim"><p>TBx is the sum of the x dearest hours minus the sum of the x cheapest hours in the delivery day (midnight to midnight CET). It ignores the order of the hours, so a battery starting the day empty may capture less: see “in order”. All figures are before losses, fees and degradation.</p>
 <p>Source: Nord Pool day-ahead prices. GB is the N2EX hourly auction, converted at Nord Pool’s rate for the day. Germany includes Luxembourg. <span id="built"></span></p></div></footer>
 <div id="tip" hidden></div>
 <script>{
 const D=/*DATA*/null,$=i=>document.getElementById(i),M=D.markets,XS=[1,2,4];
+const k0=v=>(v<0?'−':'')+'€'+Math.abs(v/1000).toFixed(0)+'k';
 const f0=v=>(v<0?'−':'')+'€'+Math.abs(v).toFixed(0),pct=(a,b)=>{const v=Math.round((a/b-1)*100);return v===0?'level with':Math.abs(v)+'% '+(v>0?'above':'below')};
 const dt=(s,o)=>new Date(s+'T12:00').toLocaleDateString('en-GB',o),long=dt(D.day,{weekday:'long',day:'numeric',month:'long'}),sh=s=>dt(s,{day:'numeric',month:'short'});
 let x=2;try{x=+localStorage.tbx||2}catch{}if(!XS.includes(x))x=2;$('x'+x).checked=true;
@@ -63,7 +64,7 @@ function draw(){
  $('sub').textContent=`Day-ahead prices for ${long}. That is ${pct(top.tb[x],top.avg[x])} its ${D.normDays}-day average. A battery that must charge before it discharges could capture ${f0(top.ordered[x])}.`+(D.final?'':' These prices are preliminary.');
  $('t1').textContent=`TB${x} by market, ${sh(D.day)}`;$('n1').textContent=`€ per MW for the day. The upright mark is each market’s average over the previous ${D.normDays} days.`;
  const mx=Math.max(...M.flatMap(m=>[m.tb[x],m.avg[x]]));
- $('bars').innerHTML=lead.map(m=>`<div class="row" data-t="${m.name}: ${f0(m.tb[x])}, average ${f0(m.avg[x])}"><strong>${m.name}</strong><div class="track"><div class="bar" style="width:${m.tb[x]/mx*98}%"></div><i class="tick" style="left:${m.avg[x]/mx*98}%"></i></div><div class="val"><b>${f0(m.tb[x])}</b><small>${pct(m.tb[x],m.avg[x])} average<br>${f0(m.ordered[x])} charging first</small></div></div>`).join('');
+ $('bars').innerHTML=lead.map(m=>`<div class="row" data-t="${m.name}: ${f0(m.tb[x])}, average ${f0(m.avg[x])}"><strong>${m.name}</strong><div class="track"><div class="bar" style="width:${m.tb[x]/mx*98}%"></div><i class="tick" style="left:${m.avg[x]/mx*98}%"></i></div><div class="val"><b>${f0(m.tb[x])}</b><small>${k0(m.year.day[x])} per MW per year<br>${pct(m.tb[x],m.avg[x])} average<br>${f0(m.ordered[x])} charging first</small></div></div>`).join('');
  const all=M.flatMap(m=>m.p),ps=axis(Math.min(0,...all),Math.max(...all));
  const hs=axis(0,Math.max(...M.flatMap(m=>m.hist[x])));
  const frame=(s,t)=>{const W=s.clientWidth,h=170,L=42,B=22,y=v=>h-B-(v-t[0])/(t.at(-1)-t[0])*(h-B-10);s.setAttribute('viewBox',`0 0 ${W} ${h}`);return{W,h,L,y,g:t.map(v=>`<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--rule)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end">${v}</text>`).join('')}};
@@ -77,6 +78,7 @@ function draw(){
 }
 const c=v=>v.toFixed(0);
 $('all').innerHTML='<thead><tr><th class="name">Market</th>'+['TB1','TB2','TB4','TB1 in order','TB2 in order','TB4 in order','TB1 native','TB2 native','TB4 native'].map(t=>`<th>${t}</th>`).join('')+'</tr></thead><tbody>'+M.map(m=>`<tr><td class="name">${m.name}</td>${['tb','ordered','native'].map(k=>XS.map(q=>`<td>${c(m[k][q])}</td>`).join('')).join('')}</tr>`).join('')+'</tbody>';
+$('year').innerHTML='<thead><tr><th class="name">€k/MW/year</th>'+[sh(D.day),D.normDays+'-day avg','Avg in order'].flatMap(t=>XS.map(q=>`<th>TB${q}<br>${t}</th>`)).join('')+'</tr></thead><tbody>'+M.map(m=>`<tr><td class="name">${m.name}</td>${['day','avg','avgOrdered'].map(k=>XS.map(q=>`<td>${c(m.year[k][q]/1000)}</td>`).join('')).join('')}</tr>`).join('')+'</tbody>';
 $('gbp').innerHTML='<thead><tr><th>£ per MW</th><th>TB1</th><th>TB2</th><th>TB4</th></tr></thead><tbody>'+[['Hourly auction',D.gbp.n2ex],['Half-hourly auction',D.gbp.hh]].map(([n,r])=>`<tr><td>${n}</td>${XS.map(q=>`<td>${r?c(r[q]):'Not out yet'}</td>`).join('')}</tr>`).join('')+'</tbody>';
 $('built').textContent=`Updated ${D.built}.`;
 for(const r of document.querySelectorAll('[name=x]'))r.addEventListener('change',()=>{x=+r.value;try{localStorage.tbx=x}catch{}draw()});

@@ -139,6 +139,10 @@ def build():
             "name": name, "hours": m["hours"], "p": [round(v, 2) for v in m["p"]],
             **{k: {x: round(m[k][x], 1) for x in XS} for k in ("tb", "ordered", "native")},
             "avg": {x: round(statistics.fmean(past[x]), 1) for x in XS},
+            "year": {k: {x: round(365 * v) for x, v in vals.items()} for k, vals in {
+                "day": m["tb"],
+                "avg": {x: statistics.fmean(past[x]) for x in XS},
+                "avgOrdered": {x: statistics.fmean(r["m"][a]["ordered"][x] for r in norm) for x in XS}}.items()},
             "hist": {x: [round((hist[d] if d in hist else cur)["m"][a]["tb"][x], 1) for d in dates] for x in XS}})
     return {"day": str(day), "tomorrow": day > today, "final": cur["final"], "fx": cur["fx"],
             "built": datetime.now(CET).strftime("%d %b %Y, %H:%M CET" if not datetime.now(CET).dst() else "%d %b %Y, %H:%M CEST"),
@@ -161,4 +165,7 @@ if __name__ == "__main__":
           "| GBP per EUR", data["fx"], "| GB half-hourly", "yes" if data["gbp"]["hh"] else "MISSING")
     for m in data["markets"]:
         print(f"{m['name']:14}", " ".join(f"TB{x} {m['tb'][x]:7.1f} (avg {m['avg'][x]:6.1f}, in order {m['ordered'][x]:6.1f}, native {m['native'][x]:6.1f})" for x in XS))
+    print("EUR/MW/year (x365):")
+    for m in data["markets"]:
+        print(f"{m['name']:14}", " ".join(f"TB{x} {m['year']['day'][x]:7} (30-day avg {m['year']['avg'][x]:7}, in order {m['year']['avgOrdered'][x]:7})" for x in XS))
     print("GBP", data["gbp"])
