@@ -107,3 +107,29 @@ def test_availability_uses_latest_version_for_the_delivery_day(monkeypatch):
     df = fp.availability(date(2025, 6, 12), date(2025, 6, 12))
     assert df.iloc[0].to_dict() == {"nuclear": 4.5, "interconnectors": 3.0}
     assert asked[0]["publishDateTimeTo"] == "2025-06-10T21:30Z"
+
+
+def test_neighbour_prices_reads_each_country_from_the_archive(monkeypatch):
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for i, country in enumerate(fp.NEIGHBOURS):
+            archive.writestr(f"{country}.csv", (
+                "Country,ISO3 Code,Datetime (UTC),Datetime (Local),Price (EUR/MWhe)\n"
+                f"{country},XXX,2024-12-31 23:00:00,2025-01-01 00:00:00,1\n"
+                f"{country},XXX,2025-01-01 00:00:00,2025-01-01 01:00:00,{i + 10}\n"))
+
+    class Reply:
+        content = buffer.getvalue()
+
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setattr(fp, "_get", lambda url, params: Reply())
+    df = fp.neighbour_prices(date(2025, 1, 1))
+    assert df.index.tolist() == [pd.Timestamp("2025-01-01", tz="UTC")]
+    assert df.iloc[0].to_dict() == {
+        "france": 10, "netherlands": 11, "belgium": 12,
+        "norway": 13, "denmark": 14, "ireland": 15}

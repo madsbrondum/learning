@@ -16,11 +16,15 @@ demand_forecast(start, end)
 availability(start, end)  Nuclear and interconnector capacity expected to be usable, in
                           GW, daily, from Elexon, as it stood on the evening two days
                           before delivery.
+neighbour_prices(start)   Day-ahead prices in EUR/MWh, hourly, for the six countries GB
+                          has cables to, from Ember (CC BY 4.0). Norway and Denmark are
+                          national averages across their price zones.
 """
 
 import html
 import io
 import re
+import zipfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -33,6 +37,11 @@ ELEXON = "https://data.elexon.co.uk/bmrs/api/v1/balancing/pricing/market-index"
 NATIONAL_GAS = "https://data.nationalgas.com/api/find-gas-data-download"
 DEMAND = "https://data.elexon.co.uk/bmrs/api/v1/datasets/NDF"
 AVAILABILITY = "https://data.elexon.co.uk/bmrs/api/v1/datasets/FOU2T14D"
+EMBER = (
+    "https://storage.googleapis.com/emb-prod-bkt-publicdata/public-downloads/"
+    "price/outputs/european_wholesale_electricity_price_data_hourly.zip"
+)
+NEIGHBOURS = ["France", "Netherlands", "Belgium", "Norway", "Denmark", "Ireland"]
 GOV_UK_CARBON = (
     "https://www.gov.uk/api/content/government/publications/"
     "taking-part-in-the-uk-emissions-trading-scheme-markets/"
@@ -201,3 +210,19 @@ def availability(start, end):
     with ThreadPoolExecutor(4) as pool:
         rows = [row for row in pool.map(_availability_one, days) if row]
     return pd.DataFrame(rows).set_index("time_utc")
+
+
+def neighbour_prices(start):
+    """Every hour from `start` (a date) to the latest published, one column a country."""
+    r = _get(EMBER, {})
+    r.raise_for_status()
+    archive = zipfile.ZipFile(io.BytesIO(r.content))
+    columns = {}
+    for country in NEIGHBOURS:
+        df = pd.read_csv(archive.open(f"{country}.csv"))
+        times = pd.to_datetime(df["Datetime (UTC)"], utc=True)
+        prices = df["Price (EUR/MWhe)"].astype("float64").set_axis(times)
+        columns[country.lower()] = prices[~prices.index.duplicated()]
+    # Ember leaves missing hours out: put them back as blanks
+    out = pd.DataFrame(columns).sort_index().asfreq("h")
+    return out[out.index >= pd.Timestamp(start, tz="UTC")].rename_axis("time_utc")
